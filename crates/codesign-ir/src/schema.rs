@@ -1,5 +1,5 @@
 use crate::motion::{MotionDocument, NodeInteraction};
-use crate::tokens::ThemeMode;
+use crate::tokens::{resolve_color_with_overrides, RgbaColor, ThemeMode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -268,6 +268,8 @@ impl Default for LayoutStyle {
 pub struct SurfaceStyle {
     #[serde(default)]
     pub background_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_image: Option<String>,
     #[serde(default)]
     pub border_token: Option<String>,
     #[serde(default)]
@@ -286,6 +288,7 @@ impl Default for SurfaceStyle {
     fn default() -> Self {
         Self {
             background_token: None,
+            background_image: None,
             border_token: None,
             border_width: None,
             radius_token: None,
@@ -412,6 +415,8 @@ pub enum NodeKind {
         aspect_ratio: MediaAspectRatio,
         #[serde(default)]
         alt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        src: Option<String>,
         #[serde(default)]
         initials: Option<String>,
         #[serde(default)]
@@ -492,6 +497,8 @@ pub struct DesignDocument {
     pub revision: u64,
     #[serde(default)]
     pub theme: ThemeMode,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub token_overrides: BTreeMap<String, String>,
     pub root_screen_ids: Vec<String>,
     pub nodes: BTreeMap<String, DesignNode>,
     #[serde(default)]
@@ -506,10 +513,15 @@ impl DesignDocument {
             version: "1.0.0".to_string(),
             revision: 1,
             theme: ThemeMode::Light,
+            token_overrides: BTreeMap::new(),
             root_screen_ids: Vec::new(),
             nodes: BTreeMap::new(),
             motion: MotionDocument::default(),
         }
+    }
+
+    pub fn resolve_color(&self, key: &str) -> Option<RgbaColor> {
+        resolve_color_with_overrides(key, self.theme, &self.token_overrides)
     }
 
     pub fn find_parent(&self, target_id: &str) -> Option<(String, Option<String>)> {

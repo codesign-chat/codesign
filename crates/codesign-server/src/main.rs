@@ -1,4 +1,5 @@
 mod ai_planner;
+mod css_extractor;
 
 use ai_planner::{execute_ai_command, AiCommandRequest};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -109,6 +110,13 @@ async fn main() {
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
+
+    let assets_img_dir = PathBuf::from(
+        "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/220da5d2-534f-4fdd-ba81-91aac8148e8f/scratch/aigocy_assets/assets/images",
+    );
+    if assets_img_dir.exists() {
+        app = app.nest_service("/assets/images", ServeDir::new(&assets_img_dir));
+    }
 
     if let Some(dir) = args.static_dir {
         if dir.exists() {

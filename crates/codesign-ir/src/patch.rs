@@ -11,6 +11,7 @@ use crate::tokens::{
 };
 use crate::vectors::{all_vector_rig_keys, resolve_vector_rig, vector_morph_state_path, vector_part_exists};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use strsim::levenshtein;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,6 +71,9 @@ pub enum PatchOp {
     UpdateTheme {
         theme: ThemeMode,
     },
+    SetTokenOverrides {
+        overrides: BTreeMap<String, String>,
+    },
 }
 
 impl PatchOp {
@@ -81,7 +85,9 @@ impl PatchOp {
             PatchOp::MoveNode { node_id, .. } => Some(node_id.as_str()),
             PatchOp::SetSlot { component_node_id, .. } => Some(component_node_id.as_str()),
             PatchOp::SetLock { node_id, .. } => Some(node_id.as_str()),
-            PatchOp::UpdateMotion { .. } | PatchOp::UpdateTheme { .. } => None,
+            PatchOp::UpdateMotion { .. }
+            | PatchOp::UpdateTheme { .. }
+            | PatchOp::SetTokenOverrides { .. } => None,
         }
     }
 }
@@ -599,6 +605,57 @@ pub fn validate_node_semantics(doc: &DesignDocument, node: &DesignNode, issues: 
                             issues.push(ValidationIssue {
                                 path: format!("{base}.props.{}", pspec.name),
                                 message: format!("Prop '{}' must be an array", pspec.name),
+                                invalid_value: v.to_string(),
+                                valid_candidates: vec![],
+                            });
+                        }
+                    }
+                    PropKind::StepArray => {
+                        if let Some(arr) = v.as_array() {
+                            if let Some(min_l) = pspec.min_len {
+                                if arr.len() < min_l {
+                                    issues.push(ValidationIssue {
+                                        path: format!("{base}.props.{}", pspec.name),
+                                        message: format!("Prop '{}' requires at least {min_l} steps (got {})", pspec.name, arr.len()),
+                                        invalid_value: arr.len().to_string(),
+                                        valid_candidates: vec![min_l.to_string()],
+                                    });
+                                }
+                            }
+                            if let Some(max_l) = pspec.max_len {
+                                if arr.len() > max_l {
+                                    issues.push(ValidationIssue {
+                                        path: format!("{base}.props.{}", pspec.name),
+                                        message: format!("Prop '{}' allows at most {max_l} steps (got {})", pspec.name, arr.len()),
+                                        invalid_value: arr.len().to_string(),
+                                        valid_candidates: vec![max_l.to_string()],
+                                    });
+                                }
+                            }
+                            for (idx, item) in arr.iter().enumerate() {
+                                let title_ok = item.get("title").and_then(|t| t.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                                if !title_ok {
+                                    issues.push(ValidationIssue {
+                                        path: format!("{base}.props.{}[{idx}].title", pspec.name),
+                                        message: "Step item requires non-empty 'title' string".to_string(),
+                                        invalid_value: item.to_string(),
+                                        valid_candidates: vec![],
+                                    });
+                                }
+                                let status = item.get("status").and_then(|s| s.as_str()).unwrap_or("");
+                                if !matches!(status, "completed" | "current" | "upcoming") {
+                                    issues.push(ValidationIssue {
+                                        path: format!("{base}.props.{}[{idx}].status", pspec.name),
+                                        message: "Step 'status' must be one of completed|current|upcoming".to_string(),
+                                        invalid_value: status.to_string(),
+                                        valid_candidates: vec!["completed".into(), "current".into(), "upcoming".into()],
+                                    });
+                                }
+                            }
+                        } else {
+                            issues.push(ValidationIssue {
+                                path: format!("{base}.props.{}", pspec.name),
+                                message: format!("Prop '{}' must be an array of step objects", pspec.name),
                                 invalid_value: v.to_string(),
                                 valid_candidates: vec![],
                             });

@@ -384,6 +384,14 @@ pub const SPACE_TOKENS: &[(&str, f32)] = &[
 
 pub const TYPOGRAPHY_TOKENS: &[TypographyTokenSpec] = &[
     TypographyTokenSpec {
+        key: "$type.display.xl",
+        font_size: 64.0,
+        line_height: 68.0,
+        font_weight: 500,
+        letter_spacing: -1.3,
+        hierarchy_rank: 0,
+    },
+    TypographyTokenSpec {
         key: "$type.display.lg",
         font_size: 40.0,
         line_height: 48.0,
@@ -446,6 +454,7 @@ pub const RADIUS_TOKENS: &[(&str, f32)] = &[
     ("$radius.sm", 6.0),
     ("$radius.md", 10.0),
     ("$radius.lg", 16.0),
+    ("$radius.xl", 24.0),
     ("$radius.full", 9999.0),
 ];
 
@@ -515,6 +524,27 @@ pub fn shadow_token_specs() -> Vec<ShadowTokenSpec> {
                     spread: -2.0,
                     alpha_light: 0.06,
                     alpha_dark: 0.28,
+                },
+            ],
+        },
+        ShadowTokenSpec {
+            key: "$shadow.tactile",
+            layers: vec![
+                ShadowLayerSpec {
+                    dx: 0.0,
+                    dy: 14.0,
+                    blur: 24.0,
+                    spread: -4.0,
+                    alpha_light: 0.16,
+                    alpha_dark: 0.48,
+                },
+                ShadowLayerSpec {
+                    dx: 0.0,
+                    dy: 3.0,
+                    blur: 4.0,
+                    spread: 0.0,
+                    alpha_light: 0.14,
+                    alpha_dark: 0.35,
                 },
             ],
         },
@@ -607,6 +637,19 @@ pub fn resolve_color_token(key: &str, theme: ThemeMode) -> Option<RgbaColor> {
     })
 }
 
+pub fn resolve_color_with_overrides(
+    key: &str,
+    theme: ThemeMode,
+    overrides: &BTreeMap<String, String>,
+) -> Option<RgbaColor> {
+    if let Some(hex) = overrides.get(key) {
+        if let Some(c) = RgbaColor::from_hex(hex) {
+            return Some(c);
+        }
+    }
+    resolve_color_token(key, theme)
+}
+
 pub fn is_valid_color_token(key: &str) -> bool {
     COLOR_TOKENS.iter().any(|c| c.key == key)
 }
@@ -677,7 +720,7 @@ pub fn resolve_shadow_token(key: &str) -> Option<ShadowTokenSpec> {
 }
 
 pub fn all_shadow_token_keys() -> Vec<&'static str> {
-    vec!["$shadow.none", "$shadow.sm", "$shadow.md", "$shadow.lg"]
+    vec!["$shadow.none", "$shadow.sm", "$shadow.md", "$shadow.lg", "$shadow.tactile"]
 }
 
 pub fn resolve_blur_token(key: &str) -> Option<f32> {

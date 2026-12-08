@@ -2,6 +2,7 @@ pub mod components;
 pub mod icons;
 pub mod motion;
 pub mod patch;
+pub mod registry;
 pub mod schema;
 pub mod tokens;
 pub mod vectors;
@@ -10,6 +11,7 @@ pub use components::*;
 pub use icons::*;
 pub use motion::*;
 pub use patch::*;
+pub use registry::*;
 pub use schema::*;
 pub use tokens::*;
 pub use vectors::*;
@@ -40,6 +42,14 @@ pub struct ComponentDetail {
 pub fn get_design_system(
     token_categories: Option<&[String]>,
     component_names: Option<&[String]>,
+) -> DesignSystemResponse {
+    get_design_system_with_packs(token_categories, component_names, None)
+}
+
+pub fn get_design_system_with_packs(
+    token_categories: Option<&[String]>,
+    component_names: Option<&[String]>,
+    packs: Option<&[String]>,
 ) -> DesignSystemResponse {
     let explicit_filter = token_categories.map(|l| !l.is_empty()).unwrap_or(false);
     let want = |cat: &str| -> bool {
@@ -105,25 +115,17 @@ pub fn get_design_system(
     breakpoints.insert("tablet", 768.0);
     breakpoints.insert("desktop", 1440.0);
 
-    let registry = component_registry();
-    let component_summaries: Vec<String> = registry
-        .iter()
-        .map(|c| c.compact_signature.to_string())
-        .collect();
-
-    let mut component_details = Vec::new();
-    if let Some(names) = component_names {
-        for name in names {
-            if let Some(spec) = registry.iter().find(|c| c.name == name) {
-                let example_props: serde_json::Value =
-                    serde_json::from_str(spec.example_props_json).unwrap_or_default();
-                component_details.push(ComponentDetail {
-                    spec: spec.clone(),
-                    example_props,
-                });
-            }
-        }
-    }
+    let parsed_packs: Option<Vec<ComponentPack>> = packs.map(|list| {
+        list.iter()
+            .filter_map(|p| ComponentPack::from_str_opt(p))
+            .collect::<Vec<_>>()
+    });
+    let reg = global_registry().read().unwrap();
+    let component_summaries = reg.get_compact_summaries(parsed_packs.as_deref());
+    let component_details = match component_names {
+        Some(names) if !names.is_empty() => reg.get_detailed_specs(names, true),
+        _ => Vec::new(),
+    };
 
     let icons = if explicit_filter && want("icons") {
         serde_json::json!(all_icon_keys())

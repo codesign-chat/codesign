@@ -55,6 +55,7 @@ export const SPACE_LADDER: { key: string; px: number }[] = [
 ];
 
 export const TYPOGRAPHY_LADDER: { key: string; size: number; lineHeight: number; weight: number }[] = [
+  { key: "$type.display.xl", size: 64, lineHeight: 68, weight: 500 },
   { key: "$type.display.lg", size: 40, lineHeight: 48, weight: 700 },
   { key: "$type.heading.lg", size: 28, lineHeight: 36, weight: 700 },
   { key: "$type.heading.md", size: 22, lineHeight: 30, weight: 600 },
@@ -69,13 +70,19 @@ export const RADIUS_LADDER: { key: string; px: number }[] = [
   { key: "$radius.sm", px: 6 },
   { key: "$radius.md", px: 10 },
   { key: "$radius.lg", px: 16 },
+  { key: "$radius.xl", px: 24 },
   { key: "$radius.full", px: 9999 },
 ];
 
-export const SHADOW_LADDER = ["$shadow.none", "$shadow.sm", "$shadow.md", "$shadow.lg"] as const;
+export const SHADOW_LADDER = ["$shadow.none", "$shadow.sm", "$shadow.md", "$shadow.lg", "$shadow.tactile"] as const;
 
-export function resolveColorHex(token: string | null | undefined, theme: ThemeMode): string | undefined {
+export function resolveColorHex(
+  token: string | null | undefined,
+  theme: ThemeMode,
+  overrides?: Record<string, string>
+): string | undefined {
   if (!token) return undefined;
+  if (overrides && overrides[token]) return overrides[token];
   const found = COLOR_TOKENS.find((c) => c.key === token);
   if (!found) return undefined;
   return theme === "dark" ? found.dark : found.light;
@@ -119,6 +126,8 @@ export function resolveShadowCss(token: string | null | undefined, theme: ThemeM
       return dark
         ? "0 12px 24px -4px rgba(2,6,23,0.65), 0 4px 10px -2px rgba(2,6,23,0.4)"
         : "0 12px 24px -4px rgba(15,23,42,0.12), 0 4px 10px -2px rgba(15,23,42,0.06)";
+    case "$shadow.tactile":
+      return "inset 0 -3px 0 0 rgba(0,0,0,0.28), inset 0 1px 0 0 rgba(255,255,255,0.35), 0 3px 4px rgba(0,0,0,0.14), 0 12px 20px rgba(0,0,0,0.14)";
     default:
       return undefined;
   }

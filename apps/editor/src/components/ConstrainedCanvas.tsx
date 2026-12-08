@@ -179,7 +179,7 @@ export const ConstrainedCanvas: React.FC<ConstrainedCanvasProps> = ({
   }, [doc, layout, visibleScreens]);
 
   const theme = doc.theme;
-  const canvasBg = resolveColorHex("$color.bg.canvas", theme) ?? "#F8FAFC";
+  const canvasBg = resolveColorHex("$color.bg.canvas", theme, doc.tokenOverrides) ?? "#F8FAFC";
 
   return (
     <div className="canvas-viewport">
@@ -221,7 +221,7 @@ export const ConstrainedCanvas: React.FC<ConstrainedCanvasProps> = ({
                 style={{
                   width: scrBox.width,
                   height: scrBox.height,
-                  background: resolveColorHex(scr.surface.backgroundToken ?? "$color.bg.canvas", theme) ?? canvasBg,
+                  background: resolveColorHex(scr.surface.backgroundToken ?? "$color.bg.canvas", theme, doc.tokenOverrides) ?? canvasBg,
                   transform: `scale(${scale})`,
                   marginBottom: -(scrBox.height * (1 - scale)),
                 }}
@@ -521,8 +521,8 @@ function renderTreeRecursive(
 
   const theme = doc.theme;
   const tf = frame?.nodeTransforms[nodeId];
-  const bg = resolveColorHex(tf?.overrideBackgroundToken ?? node.surface.backgroundToken, theme);
-  const border = resolveColorHex(tf?.overrideBorderToken ?? node.surface.borderToken, theme);
+  const bg = resolveColorHex(tf?.overrideBackgroundToken ?? node.surface.backgroundToken, theme, doc.tokenOverrides);
+  const border = resolveColorHex(tf?.overrideBorderToken ?? node.surface.borderToken, theme, doc.tokenOverrides);
   const radius = resolveRadiusPx(node.surface.radiusToken);
   const shadow = resolveShadowCss(tf?.overrideShadowToken ?? node.surface.shadowToken, theme);
   const opacity = (node.surface.opacity ?? 1) * (tf?.opacity ?? 1);
@@ -547,12 +547,20 @@ function renderTreeRecursive(
     width: box.width,
     height: box.height,
     background: bg,
+    backgroundImage: node.surface.backgroundImage ? `url(${node.surface.backgroundImage})` : undefined,
+    backgroundSize: node.surface.backgroundImage ? "cover" : undefined,
+    backgroundPosition: node.surface.backgroundImage ? "center" : undefined,
     border: border ? `${node.surface.borderWidth ?? 1}px solid ${border}` : undefined,
     borderRadius: radius > 0 ? Math.min(radius, Math.min(box.width, box.height) / 2) : undefined,
     boxShadow: shadow,
     opacity,
     transform: transformParts.length ? transformParts.join(" ") : undefined,
-    overflow: node.layout.overflow === "clip" || node.layout.overflow === "scroll" ? "hidden" : "visible",
+    overflow:
+      node.layout.overflow === "clip" ||
+      node.layout.overflow === "scroll" ||
+      Boolean(node.surface.backgroundImage)
+        ? "hidden"
+        : "visible",
     boxSizing: "border-box",
   };
 
@@ -579,7 +587,7 @@ function renderTreeRecursive(
   if (node.kind.type === "text") {
     const tk = node.kind;
     const spec = TYPOGRAPHY_LADDER.find((t) => t.key === tk.typographyToken);
-    const col = resolveColorHex(tf?.overrideTextColorToken ?? tk.colorToken, theme) ?? "#0F172A";
+    const col = resolveColorHex(tf?.overrideTextColorToken ?? tk.colorToken, theme, doc.tokenOverrides) ?? "#0F172A";
     const metrics = layout.textMetrics[node.id];
     return (
       <div
@@ -602,7 +610,7 @@ function renderTreeRecursive(
 
   if (node.kind.type === "booleanGroup") {
     const baked = layout.bakedBooleans[node.id];
-    const fill = resolveColorHex(node.kind.fillToken, theme) ?? "#1D4ED8";
+    const fill = resolveColorHex(node.kind.fillToken, theme, doc.tokenOverrides) ?? "#1D4ED8";
     return (
       <div key={node.id} style={baseStyle}>
         <svg width={box.width} height={box.height} viewBox={`0 0 ${box.width} ${box.height}`}>
@@ -613,7 +621,7 @@ function renderTreeRecursive(
   }
 
   if (node.kind.type === "vector") {
-    const col = resolveColorHex(node.kind.colorToken ?? "$color.text.primary", theme) ?? "#0F172A";
+    const col = resolveColorHex(node.kind.colorToken ?? "$color.text.primary", theme, doc.tokenOverrides) ?? "#0F172A";
     const iconPaths = ICON_PATHS[node.kind.assetKey];
     const rigParts = RIG_PARTS[node.kind.assetKey];
     const evalParts = frame?.vectorParts[node.id];
@@ -628,7 +636,7 @@ function renderTreeRecursive(
           {rigParts &&
             rigParts.map((part) => {
               const ep = evalParts?.find((p) => p.partId === part.partId);
-              const pcol = resolveColorHex(node.kind.type === "vector" && node.kind.colorToken ? node.kind.colorToken : part.color, theme) ?? col;
+              const pcol = resolveColorHex(node.kind.type === "vector" && node.kind.colorToken ? node.kind.colorToken : part.color, theme, doc.tokenOverrides) ?? col;
               const px = part.pivot[0] * 24;
               const py = part.pivot[1] * 24;
               const rot = ep?.rotateDeg ?? 0;
@@ -659,8 +667,9 @@ function renderTreeRecursive(
   }
 
   if (node.kind.type === "media") {
-    const bgM = resolveColorHex(node.kind.accentToken ?? "$color.brand.soft", theme) ?? "#DBEAFE";
-    const fgM = resolveColorHex("$color.brand.text", theme) ?? "#1E40AF";
+    const bgM = resolveColorHex(node.kind.accentToken ?? "$color.brand.soft", theme, doc.tokenOverrides) ?? "#DBEAFE";
+    const fgM = resolveColorHex("$color.brand.text", theme, doc.tokenOverrides) ?? "#1E40AF";
+    const rad = node.kind.mediaKind === "avatar" ? "9999px" : resolveRadiusPx(node.kind.radiusToken ?? "$radius.md") || 10;
     return (
       <div
         key={node.id}
@@ -668,28 +677,37 @@ function renderTreeRecursive(
           ...baseStyle,
           background: bgM,
           color: fgM,
-          borderRadius: node.kind.mediaKind === "avatar" ? "9999px" : 10,
+          borderRadius: rad,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           fontWeight: 600,
           fontSize: 13,
+          overflow: "hidden",
         }}
       >
-        {node.kind.initials || node.kind.alt || "MEDIA"}
+        {node.kind.src ? (
+          <img
+            src={node.kind.src}
+            alt={node.kind.alt}
+            style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: rad }}
+          />
+        ) : (
+          node.kind.initials || node.kind.alt || "MEDIA"
+        )}
       </div>
     );
   }
 
   // ComponentInstance rendering
   const { component, variant, props } = node.kind;
-  const textPri = resolveColorHex("$color.text.primary", theme) ?? "#0F172A";
-  const textSec = resolveColorHex("$color.text.secondary", theme) ?? "#334155";
-  const textMut = resolveColorHex("$color.text.muted", theme) ?? "#64748B";
-  const borderDef = resolveColorHex("$color.border.default", theme) ?? "#E2E8F0";
-  const cardBg = resolveColorHex("$color.surface.card", theme) ?? "#FFFFFF";
-  const subBg = resolveColorHex("$color.surface.subtle", theme) ?? "#F1F5F9";
-  const brandPri = resolveColorHex(tf?.overrideBackgroundToken ?? "$color.brand.primary", theme) ?? "#1D4ED8";
+  const textPri = resolveColorHex("$color.text.primary", theme, doc.tokenOverrides) ?? "#0F172A";
+  const textSec = resolveColorHex("$color.text.secondary", theme, doc.tokenOverrides) ?? "#334155";
+  const textMut = resolveColorHex("$color.text.muted", theme, doc.tokenOverrides) ?? "#64748B";
+  const borderDef = resolveColorHex("$color.border.default", theme, doc.tokenOverrides) ?? "#E2E8F0";
+  const cardBg = resolveColorHex("$color.surface.card", theme, doc.tokenOverrides) ?? "#FFFFFF";
+  const subBg = resolveColorHex("$color.surface.subtle", theme, doc.tokenOverrides) ?? "#F1F5F9";
+  const brandPri = resolveColorHex(tf?.overrideBackgroundToken ?? "$color.brand.primary", theme, doc.tokenOverrides) ?? "#1D4ED8";
 
   if (component === "Navbar" || component === "Sidebar") {
     const brand = String(props.brandTitle ?? "Studio");
@@ -735,8 +753,8 @@ function renderTreeRecursive(
                 padding: "6px 12px",
                 fontSize: 13,
                 fontWeight: isAct ? 600 : 500,
-                color: isAct ? resolveColorHex("$color.brand.text", theme) : textSec,
-                background: isAct && variant === "pill" ? resolveColorHex("$color.brand.soft", theme) : "transparent",
+                color: isAct ? resolveColorHex("$color.brand.text", theme, doc.tokenOverrides) : textSec,
+                background: isAct && variant === "pill" ? resolveColorHex("$color.brand.soft", theme, doc.tokenOverrides) : "transparent",
                 borderBottom: isAct && variant !== "pill" ? `2px solid ${brandPri}` : "2px solid transparent",
                 borderRadius: variant === "pill" ? 8 : 0,
               }}
@@ -750,35 +768,49 @@ function renderTreeRecursive(
   }
 
   if (component === "Button") {
-    const bgBtn =
-      variant === "primary"
-        ? brandPri
-        : variant === "danger"
-        ? resolveColorHex("$color.status.danger", theme) ?? "#B91C1C"
-        : variant === "secondary"
-        ? subBg
-        : "transparent";
+    const isTactile = node.surface.shadowToken === "$shadow.tactile";
+    const isDarkOverride = node.surface.backgroundToken === "$color.surface.inverse";
+    const bgBtn = isDarkOverride
+      ? "#272727"
+      : variant === "primary"
+      ? brandPri
+      : variant === "danger"
+      ? resolveColorHex("$color.status.danger", theme, doc.tokenOverrides) ?? "#B91C1C"
+      : variant === "secondary"
+      ? isTactile
+        ? "#F5F5F5"
+        : subBg
+      : "transparent";
     const fgBtn =
-      variant === "primary" || variant === "danger"
+      isDarkOverride || variant === "primary" || variant === "danger"
         ? "#FFFFFF"
         : variant === "secondary"
         ? textPri
         : textSec;
+    const lipCol = isDarkOverride ? "#080808" : variant === "secondary" ? "#E2E2E2" : "rgba(0,0,0,0.34)";
+    const tactileBg =
+      isTactile && bgBtn !== "transparent"
+        ? `radial-gradient(62.56% 62.56% at 28.14% -10.42%, rgba(255,255,255,${variant === "secondary" && !isDarkOverride ? "0.7" : "0.26"}) 0%, rgba(255,255,255,0) 100%), ${bgBtn}`
+        : bgBtn;
+    const tactileShadow = isTactile
+      ? `inset 0 -3px 0 0 ${lipCol}, inset 0 1px 0 0 rgba(255,255,255,${variant === "secondary" && !isDarkOverride ? "0.8" : "0.3"}), 0 3px 4px rgba(0,0,0,0.14), 0 14px 24px rgba(0,0,0,0.14)`
+      : baseStyle.boxShadow;
     return (
       <div
         key={node.id}
         style={{
           ...baseStyle,
-          background: bgBtn,
+          background: tactileBg,
           color: fgBtn,
-          border: variant === "secondary" ? `1px solid ${borderDef}` : undefined,
-          borderRadius: 8,
+          border: variant === "secondary" && !isDarkOverride ? `1px solid ${borderDef}` : undefined,
+          borderRadius: node.surface.radiusToken ? resolveRadiusPx(node.surface.radiusToken) : 8,
+          boxShadow: tactileShadow,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           fontWeight: 600,
           fontSize: 13,
-          padding: "0 12px",
+          padding: "0 16px",
           whiteSpace: "nowrap",
         }}
       >
@@ -820,8 +852,8 @@ function renderTreeRecursive(
       info: ["$color.status.infoSoft", "$color.status.infoText"],
     };
     const [bTok, fTok] = tokMap[variant] ?? ["$color.surface.subtle", "$color.text.secondary"];
-    const bBg = resolveColorHex(bTok, theme) ?? subBg;
-    const bFg = resolveColorHex(fTok, theme) ?? textSec;
+    const bBg = resolveColorHex(bTok, theme, doc.tokenOverrides) ?? subBg;
+    const bFg = resolveColorHex(fTok, theme, doc.tokenOverrides) ?? textSec;
     return (
       <div
         key={node.id}
@@ -852,16 +884,16 @@ function renderTreeRecursive(
     const trend = String(props.deltaTrend ?? "flat");
     const deltaCol =
       trend === "up"
-        ? resolveColorHex("$color.status.successText", theme)
+        ? resolveColorHex("$color.status.successText", theme, doc.tokenOverrides)
         : trend === "down"
-        ? resolveColorHex("$color.status.dangerText", theme)
+        ? resolveColorHex("$color.status.dangerText", theme, doc.tokenOverrides)
         : textMut;
     return (
       <div
         key={node.id}
         style={{
           ...baseStyle,
-          background: bg ?? (variant === "highlighted" ? resolveColorHex("$color.brand.soft", theme) : cardBg),
+          background: bg ?? (variant === "highlighted" ? resolveColorHex("$color.brand.soft", theme, doc.tokenOverrides) : cardBg),
           padding: 16,
           display: "flex",
           flexDirection: "column",
@@ -933,7 +965,7 @@ function renderTreeRecursive(
           style={{
             height: 38,
             borderRadius: 8,
-            border: `1px solid ${variant === "error" ? resolveColorHex("$color.status.danger", theme) : borderDef}`,
+            border: `1px solid ${variant === "error" ? resolveColorHex("$color.status.danger", theme, doc.tokenOverrides) : borderDef}`,
             background: cardBg,
             display: "flex",
             alignItems: "center",
@@ -1005,12 +1037,12 @@ function renderTreeRecursive(
         key={node.id}
         style={{
           ...baseStyle,
-          background: resolveColorHex(bTok, theme),
-          border: `1px solid ${resolveColorHex(sTok, theme)}`,
+          background: resolveColorHex(bTok, theme, doc.tokenOverrides),
+          border: `1px solid ${resolveColorHex(sTok, theme, doc.tokenOverrides)}`,
           borderRadius: 10,
           padding: "12px 16px",
           paddingRight: hasActionSlot ? 110 : 16,
-          color: resolveColorHex(fTok, theme),
+          color: resolveColorHex(fTok, theme, doc.tokenOverrides),
         }}
       >
         <div style={{ fontSize: 14, fontWeight: 700 }}>{String(props.title ?? "Notice")}</div>

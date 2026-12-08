@@ -1,9 +1,13 @@
-use codesign_engine::{DesignEngine, PatchError};
-use codesign_ir::{get_design_system, InteractionState, PatchRequest};
+use codesign_engine::{DesignEngine, DesignSystemSwapStrategy, PatchError, SwappedDesignSystemSpec};
+use codesign_ir::{InteractionState, PatchRequest, ThemeMode};
 use codesign_linter::LintSeverity;
 use codesign_renderer::{render_filmstrip, render_snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct JsonRpcRequest {
@@ -45,12 +49,27 @@ pub fn mcp_tool_definitions() -> Value {
         "tools": [
             {
                 "name": "get_design_system",
-                "description": "Two-tier Design System loader. Returns compact token keys and 15 component summaries (<700 tokens) by default; pass componentNames to expand full props/slots schemas and examples.",
+                "description": "Two-tier Design System loader. Returns compact token keys and core pack (15) component summaries (<700 tokens) by default; pass packs (e.g. [\"core\", \"dashboard\"]) or componentNames to expand full props/slots schemas and examples.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "tokenCategories": { "type": "array", "items": { "type": "string" } },
-                        "componentNames": { "type": "array", "items": { "type": "string" } }
+                        "componentNames": { "type": "array", "items": { "type": "string" } },
+                        "packs": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "search_components",
+                "description": "Searches registered ComponentPlugins across core and domain packs by keyword, tag, or usage intent (supports English and Chinese queries).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["query"],
+                    "properties": {
+                        "query": { "type": "string" },
+                        "pack": { "type": "string" },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 8, "default": 5 }
                     },
                     "additionalProperties": false
                 }
@@ -121,6 +140,34 @@ pub fn mcp_tool_definitions() -> Value {
                         "timestamps": { "type": "array", "items": { "type": "number" } },
                         "state": { "type": "string", "enum": ["default", "hover", "press", "focus", "active"] },
                         "reducedMotion": { "type": "boolean", "default": false }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "ingest_design_system",
+                "description": "Deterministically ingests an enterprise design system (Figma/W3C DTCG JSON, Tailwind v4 CSS variables, or React+TS components) and hot-swaps the active DesignSystemSpec.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["sourceKind", "sourcePath"],
+                    "properties": {
+                        "sourceKind": { "type": "string", "enum": ["figma_json", "tailwind_css", "react_repo"] },
+                        "sourcePath": { "type": "string" },
+                        "mergeStrategy": { "type": "string", "enum": ["replace", "merge"], "default": "replace" }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "extract_style_from_reference",
+                "description": "Extracts a 6-dimension StyleFingerprint from a reference image, synthesizes WCAG-AA compliant OKLCH tokens, and hot-swaps the active DesignSystemSpec.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["imagePath"],
+                    "properties": {
+                        "imagePath": { "type": "string" },
+                        "preserveBrandHex": { "type": "string" },
+                        "themeOverride": { "type": "string", "enum": ["light", "dark"] }
                     },
                     "additionalProperties": false
                 }
@@ -240,8 +287,38 @@ fn dispatch_tool(
             let component_names: Option<Vec<String>> = args
                 .get("componentNames")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
-            let ds = get_design_system(token_categories.as_deref(), component_names.as_deref());
+            let packs: Option<Vec<String>> = args
+                .get("packs")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let ds = codesign_ir::get_design_system_with_packs(
+                token_categories.as_deref(),
+                component_names.as_deref(),
+                packs.as_deref(),
+            );
             tool_ok_text(id, serde_json::to_value(ds).unwrap_or_default(), None)
+        }
+        "search_components" => {
+            let Some(query) = args.get("query").and_then(|v| v.as_str()) else {
+                return tool_err_text(id, json!({ "error": "Missing query" }));
+            };
+            let pack = args
+                .get("pack")
+                .and_then(|v| v.as_str())
+                .and_then(codesign_ir::ComponentPack::from_str_opt);
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(5)
+                .clamp(1, 8) as usize;
+            let matches = codesign_ir::search_components(query, pack, limit);
+            tool_ok_text(
+                id,
+                json!({
+                    "ok": true,
+                    "matches": matches
+                }),
+                None,
+            )
         }
         "inspect_tree" => {
             let node_id = args.get("nodeId").and_then(|v| v.as_str());
@@ -431,6 +508,190 @@ fn dispatch_tool(
                 Err(e) => tool_err_text(id, json!({ "error": e })),
             }
         }
+        "ingest_design_system" => {
+            let Some(source_kind) = args.get("sourceKind").and_then(|v| v.as_str()) else {
+                return tool_err_text(id, json!({ "error": "Missing sourceKind" }));
+            };
+            let Some(source_path) = args.get("sourcePath").and_then(|v| v.as_str()) else {
+                return tool_err_text(id, json!({ "error": "Missing sourcePath" }));
+            };
+            let strategy = match args.get("mergeStrategy").and_then(|v| v.as_str()) {
+                Some("merge") => DesignSystemSwapStrategy::MergeTokens,
+                _ => DesignSystemSwapStrategy::Replace,
+            };
+
+            let payload = json!({
+                "sourceKind": source_kind,
+                "sourcePath": source_path
+            });
+            let output = match run_node_bridge("packages/ds-ingestor/dist/src/cli.js", &payload) {
+                Ok(v) => v,
+                Err(e) => return tool_err_text(id, json!({ "error": e })),
+            };
+
+            let Some(spec_val) = output.get("spec") else {
+                return tool_err_text(id, json!({ "error": "Missing spec from ds-ingestor" }));
+            };
+            let report = output.get("report").cloned().unwrap_or_else(|| json!({}));
+            let swapped = extract_swapped_spec(spec_val);
+            let swap_res = engine.swap_design_system(swapped, strategy);
+
+            tool_ok_text(
+                id,
+                json!({
+                    "ok": true,
+                    "designSystemId": swap_res.design_system_id,
+                    "report": report,
+                    "lintSummary": swap_res.lint_summary
+                }),
+                None,
+            )
+        }
+        "extract_style_from_reference" => {
+            let Some(image_path) = args.get("imagePath").and_then(|v| v.as_str()) else {
+                return tool_err_text(id, json!({ "error": "Missing imagePath" }));
+            };
+            let preserve_brand_hex = args.get("preserveBrandHex").and_then(|v| v.as_str());
+            let theme_override = args.get("themeOverride").and_then(|v| v.as_str());
+
+            let mut payload = json!({ "imagePath": image_path });
+            if let Some(hex) = preserve_brand_hex {
+                payload["preserveBrandHex"] = json!(hex);
+            }
+            if let Some(t) = theme_override {
+                payload["themeOverride"] = json!(t);
+            }
+
+            let output = match run_node_bridge("packages/style-extractor/dist/src/cli.js", &payload) {
+                Ok(v) => v,
+                Err(e) => return tool_err_text(id, json!({ "error": e })),
+            };
+
+            let fingerprint = output
+                .get("fingerprint")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let contrast_adjustments = output
+                .get("contrastAdjustments")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let Some(spec_val) = output.get("designSystemSpec") else {
+                return tool_err_text(
+                    id,
+                    json!({ "error": "Missing designSystemSpec from style-extractor" }),
+                );
+            };
+            let swapped = extract_swapped_spec(spec_val);
+            let swap_res = engine.swap_design_system(swapped, DesignSystemSwapStrategy::Replace);
+
+            tool_ok_text(
+                id,
+                json!({
+                    "ok": true,
+                    "fingerprint": fingerprint,
+                    "generatedThemeId": swap_res.design_system_id,
+                    "contrastAdjustments": contrast_adjustments,
+                    "lintSummary": swap_res.lint_summary
+                }),
+                None,
+            )
+        }
         other => tool_err_text(id, json!({ "error": format!("Unknown tool: {other}") })),
+    }
+}
+
+fn resolve_workspace_root() -> PathBuf {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if let Some(root) = manifest_dir.parent().and_then(|p| p.parent()) {
+        if root.join("packages").is_dir() {
+            return root.to_path_buf();
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn run_node_bridge(rel_cli: &str, payload: &Value) -> Result<Value, String> {
+    let root = resolve_workspace_root();
+    let cli_path = root.join(rel_cli);
+    if !cli_path.is_file() {
+        return Err(format!(
+            "CLI bridge not found at {} (run npm run build in package first)",
+            cli_path.display()
+        ));
+    }
+
+    let mut child = Command::new("node")
+        .arg(&cli_path)
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn node {}: {e}", cli_path.display()))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+        stdin
+            .write_all(&bytes)
+            .map_err(|e| format!("Failed writing stdin to node bridge: {e}"))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed waiting for node bridge: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Node bridge failed ({}): {stderr}", output.status));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str::<Value>(&stdout)
+        .map_err(|e| format!("Invalid JSON from node bridge: {e}; stdout={stdout}"))
+}
+
+fn extract_swapped_spec(spec_val: &Value) -> SwappedDesignSystemSpec {
+    let id = spec_val
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("swapped-ds")
+        .to_string();
+    let name = spec_val
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Swapped Design System")
+        .to_string();
+    let theme_str = spec_val
+        .get("themeMode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("light");
+    let theme = if theme_str == "dark" {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+
+    let mut token_overrides = BTreeMap::new();
+    if let Some(colors) = spec_val.get("colors").and_then(|v| v.as_array()) {
+        for pair in colors {
+            let Some(key) = pair.get("key").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let hex_opt = if theme == ThemeMode::Dark {
+                pair.get("dark").and_then(|v| v.as_str())
+            } else {
+                pair.get("light").and_then(|v| v.as_str())
+            };
+            if let Some(hex) = hex_opt {
+                token_overrides.insert(key.to_string(), hex.to_string());
+            }
+        }
+    }
+
+    SwappedDesignSystemSpec {
+        id,
+        name,
+        theme: Some(theme),
+        token_overrides,
     }
 }

@@ -43,6 +43,7 @@ export interface LayoutStyle {
 
 export interface SurfaceStyle {
   backgroundToken?: string | null;
+  backgroundImage?: string | null;
   borderToken?: string | null;
   borderWidth?: number | null;
   radiusToken?: string | null;
@@ -108,6 +109,7 @@ export type NodeKind =
       mediaKind: "image" | "avatar";
       aspectRatio: "1:1" | "16:9" | "4:3" | "3:2";
       alt: string;
+      src?: string | null;
       initials?: string | null;
       accentToken?: string | null;
       radiusToken?: string | null;
@@ -189,6 +191,7 @@ export interface DesignDocument {
   version: string;
   revision: number;
   theme: ThemeMode;
+  tokenOverrides?: Record<string, string>;
   rootScreenIds: string[];
   nodes: Record<string, DesignNode>;
   motion: {

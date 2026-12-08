@@ -1,7 +1,7 @@
 use crate::motion_eval::{evaluate_at, EvaluatedFrame};
 use codesign_ir::{
-    validate_document_semantics, DesignDocument, DesignNode, InteractionState, NodeKind, PatchOp,
-    PatchRequest, ValidationIssue,
+    is_valid_color_token, validate_document_semantics, DesignDocument, DesignNode,
+    InteractionState, NodeKind, PatchOp, PatchRequest, RgbaColor, ValidationIssue,
 };
 use codesign_layout::{solve_layout, ComputedBox, LayoutResult};
 use codesign_linter::{lint_document, LintReport, LintSeverity, LintSummary};
@@ -77,11 +77,41 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesignSystemSwapStrategy {
+    Replace,
+    MergeTokens,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwappedDesignSystemSpec {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub theme: Option<codesign_ir::ThemeMode>,
+    #[serde(default)]
+    pub token_overrides: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwapDesignSystemResult {
+    pub design_system_id: String,
+    pub strategy: DesignSystemSwapStrategy,
+    pub theme: codesign_ir::ThemeMode,
+    pub applied_token_count: usize,
+    pub lint_summary: LintSummary,
+}
+
 pub struct DesignEngine {
     doc: DesignDocument,
     layout: LayoutResult,
     lint: LintReport,
     history: BTreeMap<u64, RevisionEntry>,
+    active_design_system_id: String,
+    saved_default_snapshot: Option<(codesign_ir::ThemeMode, BTreeMap<String, String>)>,
 }
 
 impl DesignEngine {
@@ -104,6 +134,8 @@ impl DesignEngine {
             layout,
             lint,
             history,
+            active_design_system_id: "codesign-default".to_string(),
+            saved_default_snapshot: None,
         }
     }
 
@@ -117,6 +149,65 @@ impl DesignEngine {
 
     pub fn lint(&self) -> &LintReport {
         &self.lint
+    }
+
+    pub fn active_design_system_id(&self) -> &str {
+        &self.active_design_system_id
+    }
+
+    pub fn swap_design_system(
+        &mut self,
+        next_spec: SwappedDesignSystemSpec,
+        strategy: DesignSystemSwapStrategy,
+    ) -> SwapDesignSystemResult {
+        if self.saved_default_snapshot.is_none() {
+            self.saved_default_snapshot =
+                Some((self.doc.theme.clone(), self.doc.token_overrides.clone()));
+        }
+
+        if let Some(theme) = next_spec.theme {
+            self.doc.theme = theme;
+        }
+
+        match strategy {
+            DesignSystemSwapStrategy::Replace => {
+                self.doc.token_overrides = next_spec.token_overrides;
+            }
+            DesignSystemSwapStrategy::MergeTokens => {
+                for (k, v) in next_spec.token_overrides {
+                    self.doc.token_overrides.insert(k, v);
+                }
+            }
+        }
+
+        self.active_design_system_id = next_spec.id.clone();
+        self.layout = solve_layout(&self.doc);
+        self.lint = lint_document(&self.doc, &self.layout, None, LintSeverity::Info);
+
+        SwapDesignSystemResult {
+            design_system_id: self.active_design_system_id.clone(),
+            strategy,
+            theme: self.doc.theme.clone(),
+            applied_token_count: self.doc.token_overrides.len(),
+            lint_summary: self.lint.summary(),
+        }
+    }
+
+    pub fn rollback_design_system(&mut self) -> Option<SwapDesignSystemResult> {
+        let (theme, token_overrides) = self.saved_default_snapshot.take()?;
+        self.doc.theme = theme;
+        self.doc.token_overrides = token_overrides;
+        self.active_design_system_id = "codesign-default".to_string();
+        self.layout = solve_layout(&self.doc);
+        self.lint = lint_document(&self.doc, &self.layout, None, LintSeverity::Info);
+
+        Some(SwapDesignSystemResult {
+            design_system_id: self.active_design_system_id.clone(),
+            strategy: DesignSystemSwapStrategy::Replace,
+            theme: self.doc.theme.clone(),
+            applied_token_count: self.doc.token_overrides.len(),
+            lint_summary: self.lint.summary(),
+        })
     }
 
     pub fn history_entries(&self) -> Vec<RevisionEntry> {
@@ -311,7 +402,7 @@ impl DesignEngine {
                         vec![]
                     }
                 }
-                PatchOp::UpdateTheme { .. } => vec![],
+                PatchOp::UpdateTheme { .. } | PatchOp::SetTokenOverrides { .. } => vec![],
             };
 
             for cid in check_ids {
@@ -453,15 +544,22 @@ fn apply_single_op(
                     node.id
                 )));
             }
-            if !doc.nodes.contains_key(parent_id) {
-                return Err(PatchError::Execution(format!(
-                    "Parent ID '{parent_id}' not found"
-                )));
-            }
             let new_id = node.id.clone();
-            doc.nodes.insert(new_id.clone(), node.clone());
-            attach_child(doc, parent_id, slot.as_deref(), *index, &new_id)?;
-            affected.push(new_id);
+            if parent_id == "__root__" && matches!(node.kind, NodeKind::Screen { .. }) {
+                doc.nodes.insert(new_id.clone(), node.clone());
+                let pos = index.unwrap_or(0).min(doc.root_screen_ids.len());
+                doc.root_screen_ids.insert(pos, new_id.clone());
+                affected.push(new_id);
+            } else {
+                if !doc.nodes.contains_key(parent_id) {
+                    return Err(PatchError::Execution(format!(
+                        "Parent ID '{parent_id}' not found"
+                    )));
+                }
+                doc.nodes.insert(new_id.clone(), node.clone());
+                attach_child(doc, parent_id, slot.as_deref(), *index, &new_id)?;
+                affected.push(new_id);
+            }
         }
         PatchOp::UpdateNode {
             node_id,
@@ -583,6 +681,22 @@ fn apply_single_op(
         PatchOp::UpdateTheme { theme } => {
             doc.theme = *theme;
             affected.push("theme".to_string());
+        }
+        PatchOp::SetTokenOverrides { overrides } => {
+            for (k, v) in overrides {
+                if !is_valid_color_token(k) {
+                    return Err(PatchError::Execution(format!(
+                        "Invalid override color token '{k}'"
+                    )));
+                }
+                if RgbaColor::from_hex(v).is_none() {
+                    return Err(PatchError::Execution(format!(
+                        "Invalid hex color '{v}' for '{k}'"
+                    )));
+                }
+                doc.token_overrides.insert(k.clone(), v.clone());
+            }
+            affected.push("tokenOverrides".to_string());
         }
     }
     Ok(())

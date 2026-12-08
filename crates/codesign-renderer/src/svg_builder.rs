@@ -26,10 +26,35 @@ fn esc_xml(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn color_css(token: &str, theme: ThemeMode, fallback: &str) -> String {
-    resolve_color_token(token, theme)
+fn color_css(doc: &DesignDocument, token: &str, fallback: &str) -> String {
+    doc.resolve_color(token)
         .map(|c| c.to_css_rgba())
         .unwrap_or_else(|| fallback.to_string())
+}
+
+fn resolve_local_image_data_uri(src: &str) -> Option<String> {
+    use base64::Engine;
+    let rel = src.strip_prefix("/assets/images/").unwrap_or(src);
+    let candidates = [
+        std::path::PathBuf::from("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/220da5d2-534f-4fdd-ba81-91aac8148e8f/scratch/aigocy_assets/assets/images").join(rel),
+        std::path::PathBuf::from("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/220da5d2-534f-4fdd-ba81-91aac8148e8f/scratch/aigocy_images").join(rel),
+        std::path::PathBuf::from(src),
+    ];
+    for p in candidates {
+        if let Ok(bytes) = std::fs::read(&p) {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            let mime = match ext.as_str() {
+                "jpg" | "jpeg" => "image/jpeg",
+                "png" => "image/png",
+                "svg" => "image/svg+xml",
+                "webp" => "image/webp",
+                _ => "application/octet-stream",
+            };
+            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+            return Some(format!("data:{mime};base64,{b64}"));
+        }
+    }
+    None
 }
 
 pub fn render_screen_to_svg(
@@ -62,7 +87,7 @@ pub fn render_screen_to_svg(
     let height = focus_box.height.max(1.0);
 
     let defs = build_svg_defs(doc.theme);
-    let bg = color_css("$color.bg.canvas", doc.theme, "#F8FAFC");
+    let bg = color_css(doc, "$color.bg.canvas", "#F8FAFC");
 
     let mut body = String::new();
     let mut visited = HashSet::new();
@@ -230,6 +255,7 @@ fn render_node_svg(
 
     let clip_id = if node.layout.overflow == OverflowBehavior::Clip
         || node.layout.overflow == OverflowBehavior::Scroll
+        || node.surface.background_image.is_some()
     {
         let cid = format!("clip_{}", node.id.replace(['-', '.'], "_"));
         out.push_str(&format!(
@@ -242,10 +268,10 @@ fn render_node_svg(
 
     if bg_tok.is_some() || border_tok.is_some() {
         let fill = bg_tok
-            .map(|k| color_css(k, doc.theme, "none"))
+            .map(|k| color_css(doc, k, "none"))
             .unwrap_or_else(|| "none".to_string());
         let stroke = border_tok
-            .map(|k| color_css(k, doc.theme, "none"))
+            .map(|k| color_css(doc, k, "none"))
             .unwrap_or_else(|| "none".to_string());
         let sw = node.surface.border_width.unwrap_or(1.0);
         out.push_str(&format!(
@@ -255,6 +281,14 @@ fn render_node_svg(
 
     if let Some(cid) = &clip_id {
         out.push_str(&format!(r#"<g clip-path="url(#{cid})">"#));
+    }
+
+    if let Some(bg_img) = &node.surface.background_image {
+        if let Some(uri) = resolve_local_image_data_uri(bg_img) {
+            out.push_str(&format!(
+                r#"<image href="{uri}" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" preserveAspectRatio="xMidYMid slice"/>"#
+            ));
+        }
     }
 
     match &node.kind {
@@ -278,7 +312,7 @@ fn render_node_svg(
                 .override_text_color_token
                 .as_deref()
                 .unwrap_or(color_token.as_str());
-            let fill = color_css(col_tok, doc.theme, "#0F172A");
+            let fill = color_css(doc, col_tok, "#0F172A");
 
             let lines: Vec<String> = layout
                 .text_metrics
@@ -301,6 +335,7 @@ fn render_node_svg(
         NodeKind::Media {
             media_kind,
             alt,
+            src,
             initials,
             accent_token,
             radius_token,
@@ -313,36 +348,35 @@ fn render_node_svg(
                     .and_then(resolve_radius_token)
                     .unwrap_or(10.0),
             };
-            let bg_m = color_css(
-                accent_token.as_deref().unwrap_or("$color.brand.soft"),
-                doc.theme,
-                "#DBEAFE",
-            );
-            let fg_m = color_css("$color.brand.text", doc.theme, "#1E40AF");
-            out.push_str(&format!(
-                r#"<rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{rad:.1}" fill="{bg_m}"/>"#
-            ));
-            let label = initials
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| if alt.is_empty() { "IMG" } else { alt.as_str() });
-            out.push_str(&format!(
-                r#"<text x="{:.1}" y="{:.1}" fill="{fg_m}" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="600" text-anchor="middle">{}</text>"#,
-                x + w * 0.5,
-                y + h * 0.5 + 4.5,
-                esc_xml(label)
-            ));
+            if let Some(uri) = src.as_deref().and_then(resolve_local_image_data_uri) {
+                let mcid = format!("mclip_{}", node.id.replace(['-', '.'], "_"));
+                out.push_str(&format!(
+                    r#"<clipPath id="{mcid}"><rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{rad:.1}"/></clipPath><image href="{uri}" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" preserveAspectRatio="xMidYMid slice" clip-path="url(#{mcid})"/>"#
+                ));
+            } else {
+                let bg_m = color_css(doc, accent_token.as_deref().unwrap_or("$color.brand.soft"), "#DBEAFE");
+                let fg_m = color_css(doc, "$color.brand.text", "#1E40AF");
+                out.push_str(&format!(
+                    r#"<rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{rad:.1}" fill="{bg_m}"/>"#
+                ));
+                let label = initials
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| if alt.is_empty() { "IMG" } else { alt.as_str() });
+                out.push_str(&format!(
+                    r#"<text x="{:.1}" y="{:.1}" fill="{fg_m}" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="600" text-anchor="middle">{}</text>"#,
+                    x + w * 0.5,
+                    y + h * 0.5 + 4.5,
+                    esc_xml(label)
+                ));
+            }
         }
         NodeKind::Vector {
             asset_key,
             size,
             color_token,
         } => {
-            let col = color_css(
-                color_token.as_deref().unwrap_or("$color.text.primary"),
-                doc.theme,
-                "#0F172A",
-            );
+            let col = color_css(doc, color_token.as_deref().unwrap_or("$color.text.primary"), "#0F172A",);
             let scale_v = (w.min(h) / 24.0).max(0.5);
             let tx = x + (w - 24.0 * scale_v) * 0.5;
             let ty = y + (h - 24.0 * scale_v) * 0.5;
@@ -362,11 +396,7 @@ fn render_node_svg(
                 ));
                 for part in rig.parts {
                     let pf = parts_frame.and_then(|vec| vec.iter().find(|p| p.part_id == part.part_id));
-                    let pcol = color_css(
-                        color_token.as_deref().unwrap_or(part.default_color_token),
-                        doc.theme,
-                        &col,
-                    );
+                    let pcol = color_css(doc, color_token.as_deref().unwrap_or(part.default_color_token), &col,);
                     let mut d = pf.map(|p| p.path_d.as_str()).unwrap_or(part.path_d).to_string();
                     let pop = pf.map(|p| p.opacity).unwrap_or(1.0);
                     let prot = pf.map(|p| p.rotate_deg).unwrap_or(0.0);
@@ -406,10 +436,10 @@ fn render_node_svg(
         } => {
             if let Some(baked) = layout.baked_booleans.get(node_id) {
                 if !baked.is_empty {
-                    let fill = color_css(fill_token, doc.theme, "#1D4ED8");
+                    let fill = color_css(doc, fill_token, "#1D4ED8");
                     let stroke = stroke_token
                         .as_deref()
-                        .map(|t| color_css(t, doc.theme, "none"))
+                        .map(|t| color_css(doc, t, "none"))
                         .unwrap_or_else(|| "none".to_string());
                     out.push_str(&format!(
                         r#"<g transform="translate({x:.2} {y:.2})"><path d="{}" fill="{fill}" stroke="{stroke}" stroke-width="1.5" fill-rule="evenodd"/></g>"#,
@@ -457,7 +487,7 @@ fn render_component_svg(
     doc: &DesignDocument,
     layout: &LayoutResult,
     frame: &EvaluatedFrame,
-    _node_id: &str,
+    node_id: &str,
     component: &str,
     variant: &str,
     props: &std::collections::BTreeMap<String, serde_json::Value>,
@@ -472,18 +502,13 @@ fn render_component_svg(
     visited: &mut HashSet<String>,
     out: &mut String,
 ) {
-    let theme = doc.theme;
-    let text_pri = color_css("$color.text.primary", theme, "#0F172A");
-    let text_sec = color_css("$color.text.secondary", theme, "#334155");
-    let text_mut = color_css("$color.text.muted", theme, "#475569");
-    let border_def = color_css("$color.border.default", theme, "#E2E8F0");
-    let surface_card = color_css("$color.surface.card", theme, "#FFFFFF");
-    let surface_sub = color_css("$color.surface.subtle", theme, "#F1F5F9");
-    let brand_pri = color_css(
-        tf.override_background_token.as_deref().unwrap_or("$color.brand.primary"),
-        theme,
-        "#1D4ED8",
-    );
+    let text_pri = color_css(doc, "$color.text.primary", "#0F172A");
+    let text_sec = color_css(doc, "$color.text.secondary", "#334155");
+    let text_mut = color_css(doc, "$color.text.muted", "#475569");
+    let border_def = color_css(doc, "$color.border.default", "#E2E8F0");
+    let surface_card = color_css(doc, "$color.surface.card", "#FFFFFF");
+    let surface_sub = color_css(doc, "$color.surface.subtle", "#F1F5F9");
+    let brand_pri = color_css(doc, tf.override_background_token.as_deref().unwrap_or("$color.brand.primary"), "#1D4ED8",);
 
     match component {
         "Navbar" | "Sidebar" => {
@@ -512,7 +537,7 @@ fn render_component_svg(
                 let is_active = item == active;
                 if is_active {
                     if variant == "pill" {
-                        let soft = color_css("$color.brand.soft", theme, "#DBEAFE");
+                        let soft = color_css(doc, "$color.brand.soft", "#DBEAFE");
                         out.push_str(&format!(
                             r#"<rect x="{cur_x:.1}" y="{:.1}" width="{tab_w:.1}" height="{:.1}" rx="8" fill="{soft}"/>"#,
                             y + 4.0,
@@ -526,7 +551,7 @@ fn render_component_svg(
                     }
                 }
                 let tcol = if is_active {
-                    color_css("$color.brand.text", theme, &brand_pri)
+                    color_css(doc, "$color.brand.text", &brand_pri)
                 } else {
                     text_sec.clone()
                 };
@@ -541,15 +566,54 @@ fn render_component_svg(
             }
         }
         "Button" => {
-            let (bg, fg, stroke) = match variant {
-                "primary" => (brand_pri.clone(), color_css("$color.text.onBrand", theme, "#FFFFFF"), "none".to_string()),
-                "danger" => (color_css("$color.status.danger", theme, "#B91C1C"), color_css("$color.text.onBrand", theme, "#FFFFFF"), "none".to_string()),
-                "secondary" => (surface_sub.clone(), text_pri.clone(), border_def.clone()),
-                _ => ("none".to_string(), text_sec.clone(), "none".to_string()),
+            let btn_node = doc.nodes.get(node_id);
+            let is_tactile = btn_node.and_then(|n| n.surface.shadow_token.as_deref()) == Some("$shadow.tactile");
+            let is_dark_override = btn_node.and_then(|n| n.surface.background_token.as_deref()) == Some("$color.surface.inverse");
+            let btn_rx = if get_str_prop(props, "size") == Some("lg") { h * 0.5 } else { 8.0 };
+            let (bg, fg, stroke, lip_col) = if is_dark_override {
+                ("#272727".to_string(), "#FFFFFF".to_string(), "none".to_string(), "#080808".to_string())
+            } else {
+                match variant {
+                    "primary" => (brand_pri.clone(), color_css(doc, "$color.text.onBrand", "#FFFFFF"), "none".to_string(), "#991B1B".to_string()),
+                    "danger" => (color_css(doc, "$color.status.danger", "#B91C1C"), color_css(doc, "$color.text.onBrand", "#FFFFFF"), "none".to_string(), "#7F1D1D".to_string()),
+                    "secondary" => (
+                        if is_tactile { "#F5F5F5".to_string() } else { surface_sub.clone() },
+                        text_pri.clone(),
+                        if is_tactile { "#E4E4E7".to_string() } else { border_def.clone() },
+                        "#D4D4D8".to_string(),
+                    ),
+                    _ => ("none".to_string(), text_sec.clone(), "none".to_string(), "none".to_string()),
+                }
             };
-            out.push_str(&format!(
-                r#"<rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="8" fill="{bg}" stroke="{stroke}" stroke-width="1"/>"#
-            ));
+            if is_tactile && bg != "none" {
+                let gid = format!("tac_{}", node_id.replace(['-', '.'], "_"));
+                let hi_op = if variant == "secondary" && !is_dark_override { "0.80" } else { "0.26" };
+                out.push_str(&format!(
+                    r##"<defs><radialGradient id="{gid}_sheen" cx="30%" cy="0%" r="70%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="{hi_op}"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs>"##
+                ));
+                // 3px 3D bottom lip + drop shadow
+                out.push_str(&format!(
+                    r#"<rect x="{x:.1}" y="{:.1}" width="{w:.1}" height="{h:.1}" rx="{btn_rx:.1}" fill="{lip_col}" filter="url(#shadow_md)"/>"#,
+                    y + 3.0
+                ));
+                // Main tactile cap
+                out.push_str(&format!(
+                    r#"<rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{btn_rx:.1}" fill="{bg}" stroke="{stroke}" stroke-width="1"/>"#
+                ));
+                // Top radial specular sheen
+                out.push_str(&format!(
+                    r#"<rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{btn_rx:.1}" fill="url(#{gid}_sheen)"/>"#
+                ));
+                // 1px bright top inner rim
+                out.push_str(&format!(
+                    r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{:.1}" fill="none" stroke="rgba(255,255,255,{hi_op})" stroke-width="1"/>"#,
+                    x + 0.5, y + 0.5, (w - 1.0).max(1.0), (h - 1.0).max(1.0), (btn_rx - 0.5).max(0.0)
+                ));
+            } else {
+                out.push_str(&format!(
+                    r#"<rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{btn_rx:.1}" fill="{bg}" stroke="{stroke}" stroke-width="1"/>"#
+                ));
+            }
             let label = get_str_prop(props, "label").unwrap_or("Button");
             out.push_str(&format!(
                 r#"<text x="{:.1}" y="{:.1}" fill="{fg}" font-family="Liberation Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="14" font-weight="600" text-anchor="middle">{}</text>"#,
@@ -560,8 +624,8 @@ fn render_component_svg(
         }
         "IconButton" => {
             let (bg, fg, stroke) = match variant {
-                "primary" => (brand_pri.clone(), color_css("$color.text.onBrand", theme, "#FFFFFF"), "none".to_string()),
-                "danger" => (color_css("$color.status.danger", theme, "#B91C1C"), color_css("$color.text.onBrand", theme, "#FFFFFF"), "none".to_string()),
+                "primary" => (brand_pri.clone(), color_css(doc, "$color.text.onBrand", "#FFFFFF"), "none".to_string()),
+                "danger" => (color_css(doc, "$color.status.danger", "#B91C1C"), color_css(doc, "$color.text.onBrand", "#FFFFFF"), "none".to_string()),
                 "secondary" => (surface_sub.clone(), text_pri.clone(), border_def.clone()),
                 _ => ("none".to_string(), text_pri.clone(), border_def.clone()),
             };
@@ -589,7 +653,7 @@ fn render_component_svg(
                 .unwrap_or("");
             let helper = get_str_prop(props, "helperText").unwrap_or("");
             let stroke = if variant == "error" {
-                color_css("$color.status.danger", theme, "#B91C1C")
+                color_css(doc, "$color.status.danger", "#B91C1C")
             } else {
                 border_def.clone()
             };
@@ -672,8 +736,8 @@ fn render_component_svg(
             let delta = get_str_prop(props, "delta").unwrap_or("");
             let trend = get_str_prop(props, "deltaTrend").unwrap_or("flat");
             let delta_col = match trend {
-                "up" => color_css("$color.status.successText", theme, "#065F46"),
-                "down" => color_css("$color.status.dangerText", theme, "#991B1B"),
+                "up" => color_css(doc, "$color.status.successText", "#065F46"),
+                "down" => color_css(doc, "$color.status.dangerText", "#991B1B"),
                 _ => text_mut.clone(),
             };
             out.push_str(&format!(
@@ -771,10 +835,10 @@ fn render_component_svg(
             let label = get_str_prop(props, "label").unwrap_or("Badge");
             let dot = get_bool_prop(props, "dot").unwrap_or(false);
             let (bg, fg) = match variant {
-                "success" => (color_css("$color.status.successSoft", theme, "#D1FAE5"), color_css("$color.status.successText", theme, "#065F46")),
-                "warning" => (color_css("$color.status.warningSoft", theme, "#FEF3C7"), color_css("$color.status.warningText", theme, "#92400E")),
-                "danger" => (color_css("$color.status.dangerSoft", theme, "#FEE2E2"), color_css("$color.status.dangerText", theme, "#991B1B")),
-                "info" => (color_css("$color.status.infoSoft", theme, "#E0F2FE"), color_css("$color.status.infoText", theme, "#075985")),
+                "success" => (color_css(doc, "$color.status.successSoft", "#D1FAE5"), color_css(doc, "$color.status.successText", "#065F46")),
+                "warning" => (color_css(doc, "$color.status.warningSoft", "#FEF3C7"), color_css(doc, "$color.status.warningText", "#92400E")),
+                "danger" => (color_css(doc, "$color.status.dangerSoft", "#FEE2E2"), color_css(doc, "$color.status.dangerText", "#991B1B")),
+                "info" => (color_css(doc, "$color.status.infoSoft", "#E0F2FE"), color_css(doc, "$color.status.infoText", "#075985")),
                 _ => (surface_sub.clone(), text_sec.clone()),
             };
             out.push_str(&format!(
@@ -801,10 +865,10 @@ fn render_component_svg(
             let title = get_str_prop(props, "title").unwrap_or("Alert");
             let desc = get_str_prop(props, "description").unwrap_or("");
             let (bg, stroke, fg) = match variant {
-                "success" => (color_css("$color.status.successSoft", theme, "#D1FAE5"), color_css("$color.status.success", theme, "#047857"), color_css("$color.status.successText", theme, "#065F46")),
-                "warning" => (color_css("$color.status.warningSoft", theme, "#FEF3C7"), color_css("$color.status.warning", theme, "#B45309"), color_css("$color.status.warningText", theme, "#92400E")),
-                "danger" => (color_css("$color.status.dangerSoft", theme, "#FEE2E2"), color_css("$color.status.danger", theme, "#B91C1C"), color_css("$color.status.dangerText", theme, "#991B1B")),
-                _ => (color_css("$color.status.infoSoft", theme, "#E0F2FE"), color_css("$color.status.info", theme, "#0369A1"), color_css("$color.status.infoText", theme, "#075985")),
+                "success" => (color_css(doc, "$color.status.successSoft", "#D1FAE5"), color_css(doc, "$color.status.success", "#047857"), color_css(doc, "$color.status.successText", "#065F46")),
+                "warning" => (color_css(doc, "$color.status.warningSoft", "#FEF3C7"), color_css(doc, "$color.status.warning", "#B45309"), color_css(doc, "$color.status.warningText", "#92400E")),
+                "danger" => (color_css(doc, "$color.status.dangerSoft", "#FEE2E2"), color_css(doc, "$color.status.danger", "#B91C1C"), color_css(doc, "$color.status.dangerText", "#991B1B")),
+                _ => (color_css(doc, "$color.status.infoSoft", "#E0F2FE"), color_css(doc, "$color.status.info", "#0369A1"), color_css(doc, "$color.status.infoText", "#075985")),
             };
             out.push_str(&format!(
                 r#"<rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="10" fill="{bg}" stroke="{stroke}" stroke-width="1"/>"#
@@ -845,7 +909,18 @@ fn render_component_svg(
                 ));
             }
         }
-        _ => {}
+        _ => {
+            if let (Some(plugin), Some(node)) = (
+                codesign_ir::get_component_plugin(component),
+                doc.nodes.get(node_id),
+            ) {
+                let expanded = plugin.expand_to_primitives(node, doc);
+                let mut exp_doc = doc.clone();
+                exp_doc.nodes.extend(expanded.nodes);
+                render_node_svg(&exp_doc, layout, frame, &expanded.root_id, origin_x, origin_y, visited, out);
+                return;
+            }
+        }
     }
 
     // Render all slot children in order

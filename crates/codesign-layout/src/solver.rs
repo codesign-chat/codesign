@@ -1559,6 +1559,38 @@ fn build_component_taffy(
             })
         }
         _ => {
+            if !matches!(
+                component,
+                "Button"
+                    | "IconButton"
+                    | "Tabs"
+                    | "InputField"
+                    | "SelectField"
+                    | "ToggleControl"
+                    | "StatCard"
+                    | "Badge"
+            ) {
+                if let Some(plugin) = codesign_ir::get_component_plugin(component) {
+                    let expanded = plugin.expand_to_primitives(node, doc);
+                    let mut exp_doc = doc.clone();
+                    exp_doc.nodes.extend(expanded.nodes);
+                    if let Some(mut rec) = build_taffy_node_inner(
+                        &exp_doc,
+                        &expanded.root_id,
+                        parent_ir_id.clone(),
+                        parent_layout,
+                        depth,
+                        tree,
+                        baked_booleans,
+                        ir_to_taffy,
+                        comp_details,
+                    ) {
+                        rec.ir_node_id = Some(node.id.clone());
+                        ir_to_taffy.insert(node.id.clone(), rec.taffy_id);
+                        return Some(rec);
+                    }
+                }
+            }
             // Leaf components: Button, IconButton, Tabs, InputField, SelectField, ToggleControl, StatCard, Badge
             if matches!(component, "Button" | "IconButton" | "Badge")
                 && matches!(node.layout.width, SizingConstraint::Hug)

@@ -20,6 +20,7 @@ pub enum PropKind {
     StringArray,
     TableColumns,
     TableRows,
+    StepArray,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,7 +58,7 @@ pub struct ComponentSpec {
     pub example_props_json: &'static str,
 }
 
-pub fn component_registry() -> Vec<ComponentSpec> {
+pub fn legacy_core_component_specs() -> Vec<ComponentSpec> {
     vec![
         ComponentSpec {
             name: "Navbar",
@@ -311,28 +312,25 @@ pub fn component_registry() -> Vec<ComponentSpec> {
     ]
 }
 
+pub fn component_registry() -> Vec<ComponentSpec> {
+    crate::registry::global_registry()
+        .read()
+        .unwrap()
+        .all_specs()
+}
+
 pub fn resolve_component(name: &str) -> Option<ComponentSpec> {
-    component_registry().into_iter().find(|c| c.name == name)
+    crate::registry::get_component_plugin(name).map(|p| p.spec())
 }
 
 pub fn all_component_names() -> Vec<&'static str> {
-    vec![
-        "Navbar",
-        "Sidebar",
-        "Tabs",
-        "Button",
-        "IconButton",
-        "InputField",
-        "SelectField",
-        "ToggleControl",
-        "Card",
-        "StatCard",
-        "DataTable",
-        "ListItem",
-        "Badge",
-        "AlertBanner",
-        "ModalDialog",
-    ]
+    crate::registry::global_registry()
+        .read()
+        .unwrap()
+        .all_plugins()
+        .into_iter()
+        .map(|p| p.name())
+        .collect()
 }
 
 pub fn component_is_interactive(name: &str, variant: &str) -> bool {

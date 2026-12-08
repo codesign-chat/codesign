@@ -110,7 +110,8 @@ pub fn lint_document(
     min_severity: LintSeverity,
 ) -> LintReport {
     let mut issues = Vec::new();
-    let canvas_bg = resolve_color_token("$color.bg.canvas", doc.theme)
+    let canvas_bg = doc
+        .resolve_color("$color.bg.canvas")
         .unwrap_or_else(|| RgbaColor::new(248, 250, 252, 1.0));
 
     for screen_id in &doc.root_screen_ids {
@@ -186,7 +187,7 @@ fn dfs_lint(
     // Compose node's own surface background onto parent stack
     let mut effective_bg = parent_effective_bg;
     if let Some(bg_tok) = &node.surface.background_token {
-        if let Some(bg_col) = resolve_color_token(bg_tok, doc.theme) {
+        if let Some(bg_col) = doc.resolve_color(bg_tok) {
             effective_bg = alpha_composite(bg_col, parent_effective_bg);
         }
     } else if let NodeKind::ComponentInstance {
@@ -195,7 +196,7 @@ fn dfs_lint(
         ..
     } = &node.kind
     {
-        if let Some(comp_bg) = component_surface_color(component, variant, doc.theme) {
+        if let Some(comp_bg) = component_surface_color(doc, component, variant) {
             effective_bg = alpha_composite(comp_bg, parent_effective_bg);
         }
     }
@@ -334,12 +335,12 @@ fn dfs_lint(
                 }
             }
 
-            if let Some(fg) = resolve_color_token(color_token, doc.theme) {
+            if let Some(fg) = doc.resolve_color(color_token) {
                 let ratio = contrast_ratio(fg, effective_bg);
                 let is_large = font_size >= 24.0 || (bold && font_size >= 18.66);
                 let required = if is_large { 3.0 } else { 4.5 };
                 if ratio < required {
-                    let best = find_best_aa_text_token(effective_bg, doc.theme, required);
+                    let best = find_best_aa_text_token(doc, effective_bg, required);
                     let mut patch = Vec::new();
                     if let Some((best_tok, _)) = &best {
                         if let NodeKind::Text {
@@ -803,10 +804,10 @@ fn find_fixed_height_ancestor(doc: &DesignDocument, start_id: &str) -> Option<St
     None
 }
 
-fn find_best_aa_text_token(bg: RgbaColor, theme: ThemeMode, required: f64) -> Option<(String, f64)> {
+fn find_best_aa_text_token(doc: &DesignDocument, bg: RgbaColor, required: f64) -> Option<(String, f64)> {
     let mut candidates = Vec::new();
     for key in text_color_token_keys() {
-        if let Some(fg) = resolve_color_token(key, theme) {
+        if let Some(fg) = doc.resolve_color(key) {
             let r = contrast_ratio(fg, bg);
             if r >= required {
                 candidates.push((key.to_string(), r));
@@ -827,7 +828,7 @@ fn find_best_aa_text_token(bg: RgbaColor, theme: ThemeMode, required: f64) -> Op
     candidates.into_iter().next()
 }
 
-fn component_surface_color(component: &str, variant: &str, theme: ThemeMode) -> Option<RgbaColor> {
+fn component_surface_color(doc: &DesignDocument, component: &str, variant: &str) -> Option<RgbaColor> {
     let tok = match (component, variant) {
         ("Button", "primary") => "$color.brand.primary",
         ("Button", "danger") => "$color.status.danger",
@@ -844,7 +845,7 @@ fn component_surface_color(component: &str, variant: &str, theme: ThemeMode) -> 
         ("StatCard", _) => "$color.surface.card",
         _ => return None,
     };
-    resolve_color_token(tok, theme)
+    doc.resolve_color(tok)
 }
 
 fn check_heading_hierarchy(

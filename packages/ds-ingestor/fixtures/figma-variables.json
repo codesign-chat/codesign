@@ -1,0 +1,22 @@
+{
+  "color": {
+    "light": {
+      "background": { "$type": "color", "$value": "#FAFAF9" },
+      "card": { "$type": "color", "$value": "#FFFFFF" },
+      "foreground": { "$type": "color", "$value": "#111827" },
+      "muted-foreground": { "$type": "color", "$value": "#D1D5DB" },
+      "primary": { "$type": "color", "$value": "#EA580C" },
+      "brand-accent-gold": { "$type": "color", "$value": "#F59E0B" }
+    },
+    "dark": {
+      "background": { "$type": "color", "$value": "#09090B" },
+      "card": { "$type": "color", "$value": "#18181B" },
+      "foreground": { "$type": "color", "$value": "#FAFAFA" },
+      "primary": { "$type": "color", "$value": "#FB923C" }
+    }
+  },
+  "spacing": {
+    "4": { "$type": "dimension", "$value": "16px" },
+    "6": { "$type": "dimension", "$value": "24px" }
+  }
+}
