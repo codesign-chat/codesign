@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/codesign-ir",
+    "crates/codesign-geometry",
+    "crates/codesign-layout",
+    "crates/codesign-linter",
+    "crates/codesign-engine",
+    "crates/codesign-renderer",
+    "crates/codesign-exporter",
+    "crates/codesign-mcp",
+    "crates/codesign-bench",
+    "crates/codesign-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+codesign-ir = { path = "crates/codesign-ir" }
+codesign-geometry = { path = "crates/codesign-geometry" }
+codesign-layout = { path = "crates/codesign-layout" }
+codesign-linter = { path = "crates/codesign-linter" }
+codesign-engine = { path = "crates/codesign-engine" }
+codesign-renderer = { path = "crates/codesign-renderer" }
+codesign-exporter = { path = "crates/codesign-exporter" }
+codesign-mcp = { path = "crates/codesign-mcp" }
+codesign-bench = { path = "crates/codesign-bench" }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+strsim = "0.11"
+base64 = "0.22"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+taffy = "0.7.7"
+kurbo = "0.11.3"
+svgtypes = "0.16"
+i_overlay = "1.10.0"
+fontdue = "0.9.3"
+tiny-skia = "0.11.4"
+resvg = "0.45.1"
+axum = { version = "0.8", features = ["ws", "json"] }
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+futures-util = "0.3"
+clap = { version = "4.5", features = ["derive"] }

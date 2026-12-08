@@ -1,0 +1,12 @@
+[package]
+name = "codesign-geometry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+codesign-ir = { workspace = true }
+serde = { workspace = true }
+kurbo = { workspace = true }
+svgtypes = { workspace = true }
+i_overlay = { workspace = true }

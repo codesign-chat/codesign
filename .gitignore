@@ -1,0 +1,16 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Node / Frontend
+node_modules/
+apps/editor/node_modules/
+apps/editor/dist/
+apps/editor/.vite/
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+.DS_Store
+*.swp
