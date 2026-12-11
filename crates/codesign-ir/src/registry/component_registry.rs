@@ -275,6 +275,16 @@ impl ComponentRegistry {
 
 static GLOBAL_REGISTRY: OnceLock<RwLock<ComponentRegistry>> = OnceLock::new();
 
+/// Global component registry.
+///
+/// # Locking invariant
+///
+/// The underlying [`RwLock`] is writer-preferring: once a writer is queued, a
+/// thread that already holds a read guard and tries to acquire the read lock
+/// *again* blocks, which deadlocks the queued writer against that held guard.
+/// Callers must therefore never hold a read guard across a call that re-enters
+/// the registry (`get_component_plugin`, `search_components`, `all_component_names`,
+/// ...); scope the guard to the smallest possible block instead.
 pub fn global_registry() -> &'static RwLock<ComponentRegistry> {
     GLOBAL_REGISTRY.get_or_init(|| {
         let mut reg = ComponentRegistry::new();

@@ -1,8 +1,21 @@
+import { createRequire } from "node:module";
 import path from "node:path";
-import { Node, Project, SyntaxKind, } from "ts-morph";
 import { z } from "zod";
 import { ComponentSpecSchema, } from "./types.js";
 const IGNORED_RUNTIME_PROPS = new Set(["ref", "key", "className", "style", "asChild"]);
+let tsMorphModule;
+function loadTsMorph() {
+    if (!tsMorphModule) {
+        try {
+            tsMorphModule = createRequire(import.meta.url)("ts-morph");
+        }
+        catch {
+            throw new Error("Component ingestion (sourceKind=react_repo) requires the ts-morph package. " +
+                "Run npm ci in packages/ds-ingestor to enable it.");
+        }
+    }
+    return tsMorphModule;
+}
 function isIgnoredRuntimeProp(name) {
     if (IGNORED_RUNTIME_PROPS.has(name))
         return true;
@@ -64,6 +77,7 @@ function inferPropKind(typeText, typeObj) {
     return { kind: "string" };
 }
 function extractCvaVariants(sf) {
+    const { Node, SyntaxKind } = loadTsMorph();
     const result = {};
     const calls = sf.getDescendantsOfKind(SyntaxKind.CallExpression);
     for (const call of calls) {
@@ -98,6 +112,7 @@ function extractCvaVariants(sf) {
     return result;
 }
 function collectMembersFromPropsDecl(decl) {
+    const { Node } = loadTsMorph();
     const members = [];
     if (Node.isInterfaceDeclaration(decl)) {
         for (const prop of decl.getProperties()) {
@@ -244,6 +259,7 @@ export function extractComponentsFromSourceFiles(sourceFiles) {
     return specs;
 }
 export function ingestComponentsFromDirectory(dirPath) {
+    const { Project } = loadTsMorph();
     const project = new Project({
         compilerOptions: {
             jsx: 4, // ReactJSX

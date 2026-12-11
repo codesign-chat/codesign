@@ -524,7 +524,7 @@ fn dispatch_tool(
                 "sourceKind": source_kind,
                 "sourcePath": source_path
             });
-            let output = match run_node_bridge("packages/ds-ingestor/dist/src/cli.js", &payload) {
+            let output = match run_node_bridge("packages/ds-ingestor/dist/bundle/cli.cjs", &payload) {
                 Ok(v) => v,
                 Err(e) => return tool_err_text(id, json!({ "error": e })),
             };
@@ -562,7 +562,7 @@ fn dispatch_tool(
                 payload["themeOverride"] = json!(t);
             }
 
-            let output = match run_node_bridge("packages/style-extractor/dist/src/cli.js", &payload) {
+            let output = match run_node_bridge("packages/style-extractor/dist/bundle/cli.cjs", &payload) {
                 Ok(v) => v,
                 Err(e) => return tool_err_text(id, json!({ "error": e })),
             };
@@ -615,7 +615,7 @@ fn run_node_bridge(rel_cli: &str, payload: &Value) -> Result<Value, String> {
     let cli_path = root.join(rel_cli);
     if !cli_path.is_file() {
         return Err(format!(
-            "CLI bridge not found at {} (run npm run build in package first)",
+            "CLI bridge not found at {} (run `npm ci && npm run build` in the package to regenerate it)",
             cli_path.display()
         ));
     }

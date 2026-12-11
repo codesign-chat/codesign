@@ -1,13 +1,11 @@
+import { createRequire } from "node:module";
 import path from "node:path";
-import {
+import type {
   CallExpression,
   InterfaceDeclaration,
-  Node,
   ObjectLiteralExpression,
-  Project,
   PropertyAssignment,
   SourceFile,
-  SyntaxKind,
   Type,
   TypeAliasDeclaration,
 } from "ts-morph";
@@ -21,6 +19,26 @@ import {
 } from "./types.js";
 
 const IGNORED_RUNTIME_PROPS = new Set(["ref", "key", "className", "style", "asChild"]);
+
+// "ts-morph" (and the TypeScript compiler it embeds) is only needed for the
+// "react_repo" source kind. It is loaded lazily so that token ingestion
+// (Figma/DTCG JSON, Tailwind CSS) stays runnable from a dependency-free build.
+type TsMorphModule = typeof import("ts-morph");
+let tsMorphModule: TsMorphModule | undefined;
+
+function loadTsMorph(): TsMorphModule {
+  if (!tsMorphModule) {
+    try {
+      tsMorphModule = createRequire(import.meta.url)("ts-morph") as TsMorphModule;
+    } catch {
+      throw new Error(
+        "Component ingestion (sourceKind=react_repo) requires the ts-morph package. " +
+          "Run npm ci in packages/ds-ingestor to enable it.",
+      );
+    }
+  }
+  return tsMorphModule;
+}
 
 function isIgnoredRuntimeProp(name: string): boolean {
   if (IGNORED_RUNTIME_PROPS.has(name)) return true;
@@ -80,6 +98,7 @@ function inferPropKind(typeText: string, typeObj?: Type): PropKindSpec {
 }
 
 function extractCvaVariants(sf: SourceFile): Record<string, string[]> {
+  const { Node, SyntaxKind } = loadTsMorph();
   const result: Record<string, string[]> = {};
   const calls = sf.getDescendantsOfKind(SyntaxKind.CallExpression);
   for (const call of calls) {
@@ -112,6 +131,7 @@ function extractCvaVariants(sf: SourceFile): Record<string, string[]> {
 function collectMembersFromPropsDecl(
   decl: InterfaceDeclaration | TypeAliasDeclaration
 ): { name: string; required: boolean; typeText: string; typeObj: Type }[] {
+  const { Node } = loadTsMorph();
   const members: { name: string; required: boolean; typeText: string; typeObj: Type }[] = [];
   if (Node.isInterfaceDeclaration(decl)) {
     for (const prop of decl.getProperties()) {
@@ -265,6 +285,7 @@ export function extractComponentsFromSourceFiles(sourceFiles: SourceFile[]): Com
 }
 
 export function ingestComponentsFromDirectory(dirPath: string): ComponentSpec[] {
+  const { Project } = loadTsMorph();
   const project = new Project({
     compilerOptions: {
       jsx: 4, // ReactJSX

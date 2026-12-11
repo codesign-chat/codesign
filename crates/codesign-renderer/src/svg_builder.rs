@@ -2,8 +2,8 @@ use crate::som::{build_som_overlay, SomAnnotation};
 use codesign_engine::{EvaluatedFrame, NodeFrameTransform};
 use codesign_geometry::{measure_svg_path_length, trim_svg_path, RectBox};
 use codesign_ir::{
-    get_bool_prop, get_str_array_prop, get_str_prop, resolve_blur_token, resolve_color_token,
-    resolve_icon, resolve_radius_token, resolve_shadow_token, resolve_typography_token,
+    get_bool_prop, get_str_array_prop, get_str_prop, resolve_blur_token, resolve_icon,
+    resolve_radius_token, resolve_shadow_token, resolve_typography_token,
     resolve_vector_rig, DesignDocument, NodeKind, OverflowBehavior, ThemeMode,
 };
 use codesign_layout::{LayoutResult, TextMeasurer};

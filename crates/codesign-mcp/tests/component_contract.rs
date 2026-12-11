@@ -72,8 +72,10 @@ fn build_single_component_doc(
 
 #[test]
 fn contract_1_all_plugins_example_schema_and_semantics() {
-    let reg = global_registry().read().unwrap();
-    let plugins = reg.all_plugins();
+    // Scope the registry read guard tightly: the RwLock is writer-preferring, so
+    // holding a guard across a nested registry read deadlocks against a queued
+    // writer (see `global_registry`).
+    let plugins = global_registry().read().unwrap().all_plugins();
     assert!(
         plugins.len() >= 19,
         "Expected at least 15 core + 4 dashboard = 19 plugins, got {}",
@@ -96,8 +98,10 @@ fn contract_1_all_plugins_example_schema_and_semantics() {
 
 #[test]
 fn contract_2_full_matrix_variants_themes_breakpoints_zero_lint_errors() {
-    let reg = global_registry().read().unwrap();
-    let plugins = reg.all_plugins();
+    // Scope the registry read guard tightly: the RwLock is writer-preferring, so
+    // holding a guard across a nested registry read deadlocks against a queued
+    // writer (see `global_registry`).
+    let plugins = global_registry().read().unwrap().all_plugins();
 
     for plugin in plugins {
         let spec = plugin.spec();
@@ -145,8 +149,10 @@ fn contract_2_full_matrix_variants_themes_breakpoints_zero_lint_errors() {
 
 #[test]
 fn contract_3_react_tailwind_export_valid_for_all_plugins() {
-    let reg = global_registry().read().unwrap();
-    let plugins = reg.all_plugins();
+    // Scope the registry read guard tightly: the RwLock is writer-preferring, so
+    // holding a guard across a nested registry read deadlocks against a queued
+    // writer (see `global_registry`).
+    let plugins = global_registry().read().unwrap().all_plugins();
 
     for plugin in plugins {
         let node = plugin.example_node();

@@ -6,7 +6,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && npm run build:bundle",
+    "build:bundle": "esbuild src/cli.ts --bundle --platform=node --format=cjs --target=node20 --external:ts-morph --minify --outfile=dist/bundle/cli.cjs --banner:js=\"// codesign: self-contained CLI bundle - no runtime npm dependencies required\"",
     "test": "npm run build && node --test dist/tests/*.test.js"
   },
   "dependencies": {
@@ -15,6 +16,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
+    "esbuild": "^0.25.0",
     "typescript": "^5.7.3"
   }
 }

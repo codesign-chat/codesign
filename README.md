@@ -19,6 +19,9 @@ codesign/
 │   ├── codesign-mcp/       # JSON-RPC 2.0 MCP handler + Stdio server (`codesign-mcp`) with 6 transactional tools
 │   ├── codesign-bench/     # 20-page x 3-run (60 runs) Pass^3 MVP gate benchmark runner
 │   └── codesign-server/    # Axum 0.8 HTTP + WS (`/ws/collab`) + Streamable HTTP MCP (`/mcp`) + AI Command planner + static editor serving
+├── packages/
+│   ├── ds-ingestor/       # Figma/DTCG + Tailwind v4 token ingestor, ts-morph component AST ingestor, WCAG AA contrast clamping
+│   └── style-extractor/   # Reference-image style fingerprint + OKLCH deterministic token synthesis
 └── apps/
     └── editor/             # React 19 + TypeScript + Vite 6 + Yjs 5-zone studio workbench (Vanilla CSS)
 ```
@@ -30,6 +33,9 @@ codesign/
 cargo test --workspace
 cargo run -p codesign-bench
 ```
+No `npm install` is required: the MCP server shells out to the pre-built, dependency-free
+CLI bundles in `packages/*/dist/bundle/cli.cjs`, which are committed to the repository.
+
 
 ### 2. Build Frontend & Launch Full-Stack Studio Server
 ```bash
@@ -47,3 +53,14 @@ Then open `http://localhost:3001`.
 cargo run -p codesign-mcp
 ```
 Supports `get_design_system`, `inspect_tree`, `apply_patch`, `validate_design`, `render_snapshot`, and `render_filmstrip` over Stdio or `POST http://localhost:3001/mcp`.
+
+### 4. Rebuild the Node Packages (optional)
+```bash
+cd packages/ds-ingestor && npm ci && npm run build
+cd ../style-extractor && npm ci && npm run build
+```
+Each package compiles with `tsc` and then bundles a self-contained CLI with `esbuild`
+(`dist/bundle/cli.cjs`). The bundle inlines `zod`, so the MCP server works without a Node
+install. `ts-morph` stays external and is loaded lazily: `ingest_design_system` with
+`sourceKind: "react_repo"` needs `npm ci` in `packages/ds-ingestor`, while `figma_json` and
+`tailwind_css` ingestion work out of the box.

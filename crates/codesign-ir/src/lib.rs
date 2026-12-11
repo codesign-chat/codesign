@@ -120,11 +120,17 @@ pub fn get_design_system_with_packs(
             .filter_map(|p| ComponentPack::from_str_opt(p))
             .collect::<Vec<_>>()
     });
-    let reg = global_registry().read().unwrap();
-    let component_summaries = reg.get_compact_summaries(parsed_packs.as_deref());
-    let component_details = match component_names {
-        Some(names) if !names.is_empty() => reg.get_detailed_specs(names, true),
-        _ => Vec::new(),
+    // Scope the registry read guard tightly: the RwLock is writer-preferring, so
+    // holding a guard across a nested registry read deadlocks against a queued
+    // writer (see `global_registry`).
+    let (component_summaries, component_details) = {
+        let reg = global_registry().read().unwrap();
+        let summaries = reg.get_compact_summaries(parsed_packs.as_deref());
+        let details = match component_names {
+            Some(names) if !names.is_empty() => reg.get_detailed_specs(names, true),
+            _ => Vec::new(),
+        };
+        (summaries, details)
     };
 
     let icons = if explicit_filter && want("icons") {
